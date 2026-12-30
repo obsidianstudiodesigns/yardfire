@@ -3,6 +3,7 @@
 AR first-person shooter for phones on the same wifi. Play it at https://obsidianstudiodesigns.github.io/yardfire/
 
 - `index.html`: the game and networking
+- `arena.js`: map layouts, collision and grenade flight
 - `gfx.js`: models, lighting and effects
 - `physics.js`: ragdolls, dropped rifles and loose props (cannon-es)
 - `assets/`: soldier, sky and brick files

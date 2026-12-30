@@ -38,6 +38,10 @@ export class Ragdoll{
     let hit=false;for(const k in this.p){const q=this.p[k],a=d_.copy(q.x).sub(from),t=a.dot(dir);if(t<0||t>len)continue;const m=a.addScaledVector(dir,-t).length();if(m<.24){q.o.addScaledVector(dir,-power*STEP*(1-m/.24));hit=true}}
     if(hit){this.asleep=false;this.still=0}return hit;
   }
+  blast(at,radius){
+    const c=this.p.S.x,l=c.distanceTo(at),k=1-l/(radius*1.35);if(k<=0)return;const dir=V().subVectors(c,at).setY(0).normalize();
+    for(const n in this.p){const q=this.p[n],near=1-Math.min(1,q.x.distanceTo(at)/(radius*1.35));q.o.addScaledVector(dir,-STEP*(4.5*k+3*near));q.o.y-=STEP*(2.1*k+1.3*near+R()*.6)*(/[KFT]$/.test(n)?1.35:.85);q.o.x+=(R()-.5)*.008;q.o.z+=(R()-.5)*.008}this.asleep=false;this.still=0;
+  }
   solve(a,b,l,k=1){d_.subVectors(b.x,a.x);const d=d_.length()||1e-6,f=(d-l)/d/(a.im+b.im)*k;a.x.addScaledVector(d_,f*a.im);b.x.addScaledVector(d_,-f*b.im)}
   hinge(a,j,b,f,sign){ // stop knees and elbows folding the wrong way
     d_.subVectors(b.x,a.x);const L=d_.lengthSq()||1e-6;e_.subVectors(j.x,a.x);e_.addScaledVector(d_,-e_.dot(d_)/L);const w=e_.dot(f)*sign;if(w<0){j.x.addScaledVector(f,-w*sign*.25);b.x.addScaledVector(f,w*sign*.25)}
@@ -108,22 +112,31 @@ export function makePhysics(GFX,scene){
   const api={
     build(L){
       layout=L;boxes=L.cover;for(const b of fixed)world.removeBody(b);fixed=L.cover.map(c=>{const b=new CANNON.Body({mass:0,shape:new CANNON.Box(new CANNON.Vec3(c.w/2,c.h/2,c.d/2)),position:new CANNON.Vec3(c.x,c.h/2,c.z)});world.addBody(b);return b});
+      const free=(x,z)=>Math.abs(x)<L.h&&Math.abs(z)<L.h&&!L.cover.some(c=>Math.abs(x-c.x)<c.w/2+.12&&Math.abs(z-c.z)<c.d/2+.12)&&!L.barrels.some(b=>Math.hypot(x-b.x,z-b.z)<.6);
       api.clear();while(props.length)drop(props,props[0]);const h=L.h;
       for(const [x,z] of[[-h,-h],[h,-h],[-h,h],[h,h]])put('cone',x,0,z,x);
-      L.cover.forEach((c,i)=>{if(c.h>1.5)return;const long=c.w>=c.d,len=long?c.w:c.d;if(i<4)for(const [n,f] of[-.32,-.05,.24].entries())put('can',c.x+(long?f*len:0),c.h,c.z+(long?0:f*len),n);
-        if(i===4||i===6||(L.cover.length<5&&i<1)){const e=(len/2+.3)*(i===4?1:-1),x=c.x+(long?e:0),z=c.z+(long?0:e);put('crate',x,0,z,.2);put('crate',x+.01,.342,z,.55);if(long&&len>1)put('crate',x+(i===4?.42:-.42),0,z+.08,-.3)}});
-      L.cover.filter(c=>c.h>1.5).forEach(c=>{const z=c.z+c.d/2+.4;put('tyre',c.x,0,z);put('tyre',c.x+.03,.178,z+.02,.5);put('tyre',c.x-.02,.356,z,1)});
+      let stacks=0;L.cover.forEach((c,i)=>{if(c.k!=='jersey'&&c.k!=='sack')return;const long=c.w>=c.d,len=long?c.w:c.d;if(c.k==='jersey')for(const [n,f] of[-.32,-.05,.24].entries())put('can',c.x+(long?f*len:0),c.h,c.z+(long?0:f*len),n);
+        if(L.cover.length<5?i<1:c.k==='sack'&&stacks++%2===0&&stacks<8){const e=(len/2+.3)*(stacks%4===1?1:-1),x=c.x+(long?e:0),z=c.z+(long?0:e);if(free(x,z)&&free(x+.4,z)&&free(x-.4,z)){put('crate',x,0,z,.2);put('crate',x+.01,.342,z,.55);if(long&&len>1)put('crate',x+(e>0?.42:-.42),0,z+.08,-.3)}}});
+      L.cover.filter(c=>c.k==='brick'&&c.h<2).slice(0,4).forEach(c=>{const z=c.z+c.d/2+.4;if(!free(c.x,z))return;put('tyre',c.x,0,z);put('tyre',c.x+.03,.178,z+.02,.5);put('tyre',c.x-.02,.356,z,1)});
     },
     reset(){for(const p of props){const h=p.home;p.body.position.set(h.x,h.y,h.z);p.body.quaternion.copy(h.q);p.body.velocity.setZero();p.body.angularVelocity.setZero();p.body.wakeUp()}},
     clear(){while(corpses.length)bury(corpses[0]);while(guns.length)drop(guns,guns[0])},
     meshes:()=>props.map(p=>p.mesh),
     // turn a soldier into a ragdoll and let go of the rifle
     kill(sol,o){
-      sol.rag=new Ragdoll(sol,GFX.swing,o);
+      sol.rag=new Ragdoll(sol,GFX.swing,o);if(o.blast)sol.rag.blast(o.blast,o.radius);
       const g=sol.gun,copy=GFX.gunModel();g.updateMatrixWorld(true);g.visible=false;api.dropGun(copy,g.getWorldPosition(V()),g.getWorldQuaternion(new THREE.Quaternion()),o.vel.clone().addScaledVector(o.dir||V(),.9).add(V((R()-.5)*.8,.9,(R()-.5)*.8)));
     },
     dropGun(mesh,pos,quat,vel){
-      const off=V(0,0,-.12);mesh.remove(mesh.userData.flash);const p=body(mesh,new CANNON.Box(new CANNON.Vec3(.024,.075,.36)),3,pos.clone().add(off.clone().applyQuaternion(quat)),{off,quat});p.body.velocity.set(vel.x,vel.y,vel.z);p.body.angularVelocity.set((R()-.5)*5,(R()-.5)*4,(R()-.5)*7);p.life=11;p.body.collisionFilterMask=~2;guns.push(p);if(guns.length>8)drop(guns,guns[0]);
+      const off=V(0,0,-.12);mesh.remove(mesh.userData.flash);const p=body(mesh,new CANNON.Box(new CANNON.Vec3(.024,.075,.36)),3,pos.clone().add(off.clone().applyQuaternion(quat)),{off,quat});p.body.velocity.set(vel.x,vel.y,vel.z);p.body.angularVelocity.set((R()-.5)*5,(R()-.5)*4,(R()-.5)*7);p.life=11;p.body.collisionFilterMask=~2;guns.push(p);if(guns.length>12)drop(guns,guns[0]);
+    },
+    dropMag(mesh,pos,quat,vel){const off=V(0,-.085,-.088),p=body(mesh,new CANNON.Box(new CANNON.Vec3(.014,.068,.035)),.5,pos.clone().add(off.clone().applyQuaternion(quat)),{off,quat});p.body.collisionFilterMask=~2;p.body.velocity.set(vel.x,vel.y,vel.z);p.body.angularVelocity.set((R()-.5)*8,(R()-.5)*4,(R()-.5)*8);p.life=6;guns.push(p);if(guns.length>12)drop(guns,guns[0])},
+    // the burnt drum is thrown into the air
+    wreck(x,z){const p=body(GFX.barrelModel(true),new CANNON.Cylinder(.28,.28,.88,12),14,{x,y:.5,z},{off:V(0,.44,0)});p.body.velocity.set((R()-.5)*3,5.5+R()*2,(R()-.5)*3);p.body.angularVelocity.set((R()-.5)*9,(R()-.5)*3,(R()-.5)*9);p.life=9;guns.push(p)},
+    // shove everything away from an explosion
+    blast(at,radius,extra){
+      for(const p of[...props,...guns]){const b=p.body,d=V(b.position.x-at.x,b.position.y-at.y+.25,b.position.z-at.z),l=d.length(),R0=radius*1.35;if(l>R0)continue;const k=(1-l/R0)*b.mass**.8*11;d.normalize();d.y+=.45;b.wakeUp();b.applyImpulse(new CANNON.Vec3(d.x*k,d.y*k,d.z*k),new CANNON.Vec3((R()-.5)*.12,(R()-.5)*.12,(R()-.5)*.12));const v=b.velocity.length();if(v>13)b.velocity.scale(13/v,b.velocity)}
+      for(const g of[...corpses.map(c=>c.s.rag),...extra])g?.blast(at,radius);
     },
     // the body stays behind after its player respawns
     leave(sol){GFX.trash(sol.gun);scene.remove(sol.gun);corpses.push({s:sol,t:0});if(corpses.length>4)bury(corpses[0])},
