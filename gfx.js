@@ -153,7 +153,7 @@ export const ready=new GLTFLoader().loadAsync(url('soldier.glb')).then(g=>{
   g.scene.traverse(o=>{if(o.isMesh){share(o.geometry);for(const m of[o.material]){m.userData.shared=true;if(m.map){share(m.map);m.map.anisotropy=8}}}});soldier=g;return true;
 }).catch(()=>false);
 const a_=V(),b_=V(),c_=V(),d_=V(),e_=V(),q_=new THREE.Quaternion(),p_=new THREE.Quaternion();
-function swing(bone,from,to){ // turn a bone so direction "from" points along "to"
+export function swing(bone,from,to){ // turn a bone so direction "from" points along "to"
   q_.setFromUnitVectors(from.normalize(),to.normalize());bone.getWorldQuaternion(p_);p_.premultiply(q_);
   bone.parent.getWorldQuaternion(q_).invert();bone.quaternion.copy(q_.multiply(p_));bone.updateWorldMatrix(false,true);
 }
@@ -169,19 +169,19 @@ export function makeSoldier(color){
   const root=new THREE.Group(),m=cloneSkinned(soldier.scene),mats=[];m.scale.setScalar(SC);
   m.traverse(o=>{if(o.isMesh){cast(o);o.frustumCulled=false;const k=o.material=o.material.clone();k.userData={};k.roughness=o.name.includes('visor')?.12:.82;k.metalness=o.name.includes('visor')?.6:.05;
     k.color.lerp(new THREE.Color(color),o.name.includes('visor')?.7:.38);mats.push(k)}});
-  const B={};m.traverse(o=>{if(o.isBone)B[o.name.replace(/^mixamorig:?/,'')]=o});
+  const B={};m.traverse(o=>{if(o.name.startsWith('mixamorig'))B[o.name.replace(/^mixamorig:?/,'')]=o});
   const mix=new THREE.AnimationMixer(m),act={};for(const n of['Idle','Walk','Run']){act[n]=mix.clipAction(THREE.AnimationClip.findByName(soldier.animations,n));act[n].play();act[n].setEffectiveWeight(n==='Idle'?1:0)}mix.update(R()*2);
   const gun=gunModel();
   root.add(m);const blobs=shadeBlob(.9,.9,.75);root.add(blobs);
   const keep=Object.values(B).map(b=>[b,b.quaternion.clone(),b.position.clone()]);
-  return {root,m,mats,B,keep,mix,act,gun,blobs,sp:0,last:null,fall:0};
+  return {root,m,mats,B,keep,mix,act,gun,blobs,sp:0,last:null,hurt:0,side:1,vel:V()};
 }
 const fw=V(),rt=V(),tg=V(),pole=V(),lf=V(),rf=V(),lq=new THREE.Quaternion(),rq=new THREE.Quaternion();
 // pos: phone position. The body stands .25 m behind it, matching the hit test.
-export function poseSoldier(s,pos,yaw,pitch,dt,dead){
+export function poseSoldier(s,pos,yaw,pitch,dt){
   fw.set(-Math.sin(yaw),0,-Math.cos(yaw));rt.set(Math.cos(yaw),0,-Math.sin(yaw));
   if(!s.last)s.last=pos.clone();
-  const vx=(pos.x-s.last.x)/Math.max(dt,.001),vz=(pos.z-s.last.z)/Math.max(dt,.001);s.last.copy(pos);
+  const vx=(pos.x-s.last.x)/Math.max(dt,.001),vz=(pos.z-s.last.z)/Math.max(dt,.001);s.last.copy(pos);if(Math.hypot(vx,vz)<6)s.vel.lerp(tg.set(vx,0,vz),Math.min(1,dt*10));
   let v=Math.hypot(vx,vz);if(v>9)v=0;s.sp+=(v-s.sp)*Math.min(1,dt*8);s.back=(vx*fw.x+vz*fw.z)<-.2;
   const w=Math.min(1,s.sp/1),r=Math.min(1,Math.max(0,(s.sp-1.6)/1.4)),A=s.act;
   A.Idle.setEffectiveWeight(1-w);A.Walk.setEffectiveWeight(w*(1-r));A.Run.setEffectiveWeight(w*r);
@@ -189,9 +189,9 @@ export function poseSoldier(s,pos,yaw,pitch,dt,dead){
   // the mixer skips unchanged tracks, so undo our own bone edits first
   for(const [b,q,p] of s.keep){b.quaternion.copy(q);b.position.copy(p)}
   s.mix.update(dt);for(const [b,q,p] of s.keep){q.copy(b.quaternion);p.copy(b.position)}
-  s.fall+=((dead?1:0)-s.fall)*(dead?Math.min(1,dt*5):1);
+s.hurt=Math.max(0,s.hurt-dt*4.5);
   s.root.position.set(pos.x-fw.x*.25,0,pos.z-fw.z*.25);s.root.rotation.set(0,yaw,0);s.m.rotation.x=0;s.m.position.set(0,0,0);
-  const B=s.B,crouch=dead?0:Math.min(.62,Math.max(0,1.36-pos.y));
+  const B=s.B,crouch=Math.min(.62,Math.max(0,1.36-pos.y));
   s.root.updateMatrixWorld(true);
   if(crouch>.02){
     B.LeftFoot.getWorldPosition(lf).addScaledVector(fw,crouch*.4);B.RightFoot.getWorldPosition(rf).addScaledVector(fw,-crouch*.45);B.LeftFoot.getWorldQuaternion(lq);B.RightFoot.getWorldQuaternion(rq);
@@ -200,7 +200,7 @@ export function poseSoldier(s,pos,yaw,pitch,dt,dead){
   }
   // lean the chest into the aim, turned side-on to the rifle
   for(const [n,p,y] of[['Spine',.28,-.12],['Spine1',.28,-.14],['Spine2',.24,-.14],['Neck',.12,.2],['Head',.1,.18]]){
-    const b=B[n];b.getWorldQuaternion(p_);p_.premultiply(q_.setFromAxisAngle(rt,pitch*p)).premultiply(q_.setFromAxisAngle(V(0,1,0),y));b.parent.getWorldQuaternion(q_).invert();b.quaternion.copy(q_.multiply(p_));b.updateWorldMatrix(false,true);
+    const b=B[n];b.getWorldQuaternion(p_);p_.premultiply(q_.setFromAxisAngle(rt,pitch*p+s.hurt*.09)).premultiply(q_.setFromAxisAngle(V(0,1,0),y+s.hurt*s.side*.1));b.parent.getWorldQuaternion(q_).invert();b.quaternion.copy(q_.multiply(p_));b.updateWorldMatrix(false,true);
   }
   B.RightArm.getWorldPosition(tg);
   s.gun.position.copy(tg).addScaledVector(rt,-.055).addScaledVector(fw,.3*Math.cos(pitch)).add(V(0,.035+.3*Math.sin(pitch),0));s.gun.rotation.set(pitch,yaw,0,'YXZ');s.gun.updateMatrixWorld(true);
@@ -208,11 +208,6 @@ export function poseSoldier(s,pos,yaw,pitch,dt,dead){
   tg.set(.012,-.075,.085).applyMatrix4(s.gun.matrixWorld);pole.copy(rt).multiplyScalar(.75).setY(-1);reach(B.RightArm,B.RightForeArm,B.RightHand,tg,pole);
   tg.set(-.03,-.035,-.13).applyMatrix4(s.gun.matrixWorld);pole.copy(rt).multiplyScalar(-.45).setY(-1);reach(B.LeftArm,B.LeftForeArm,B.LeftHand,tg,pole);
   for(const n of['Index','Middle','Ring','Pinky'])for(const [sd,k] of[['Left',.7],['Right',.95]])for(let i=1;i<4;i++){const b=B[sd+'Hand'+n+i];if(b)b.rotation.set(k,0,0)}
-  if(s.fall>.01){ // topple backwards about the heels
-    const f=s.fall;s.root.rotation.set(0,yaw,0);s.root.updateMatrixWorld(true);const inv=s.root.matrixWorld.clone().invert(),gm=s.gun.matrixWorld.clone().premultiply(inv);
-    s.root.rotation.set(f*1.5,yaw,0,'YXZ');s.root.position.y=f*.1;s.root.updateMatrixWorld(true);gm.premultiply(s.root.matrixWorld).decompose(s.gun.position,s.gun.quaternion,s.gun.scale);s.gun.scale.setScalar(1);
-  }
-  s.blobs.visible=s.fall<.3;
 }
 
 /* ---------- light ---------- */
@@ -261,11 +256,11 @@ export function makeFx(scene){
     impact(from,to,solids,body){
       const dir=to.clone().sub(from).normalize();
       if(body){for(let i=0;i<3;i++)puff(to.clone(),V(R()-.5,R()*.5,R()-.5),.05,.22,.35,0x8d8576,.5);return}
-      ray.set(from,dir);ray.far=from.distanceTo(to)+.7;const h=ray.intersectObjects(solids,true).find(h=>h.object.material!==undefined&&!h.object.material.isMeshBasicMaterial);
+      ray.set(from,dir);ray.far=from.distanceTo(to)+.7;const h=ray.intersectObjects(solids,true).find(h=>h.object.material&&!h.object.material.isMeshBasicMaterial);
       let p=to,n=V(0,1,0);if(h){p=h.point;n=h.face.normal.clone();if(h.object.isInstancedMesh){n=dir.clone().negate()}else n.transformDirection(h.object.matrixWorld)}else if(to.y>.06)return;
       for(let i=0;i<4;i++)puff(p.clone(),n.clone().multiplyScalar(.5+R()*1.1).add(V(R()-.5,R()*.5,R()-.5).multiplyScalar(.7)),.04,.3+R()*.2,.5+R()*.5,h?0xb5aea2:0x9a8f7c,.5);
       for(let i=0;i<5;i++)spark(p,n);
-      if(h){const d=new THREE.Mesh(holeGeo,holeMat);d.position.copy(p).addScaledVector(n,.003);d.lookAt(a_.copy(d.position).add(n));d.rotateZ(R()*6);d.scale.setScalar(.7+R()*.6);scene.add(d);holes.push(d);if(holes.length>60)scene.remove(holes.shift())}
+      if(h&&!h.object.userData.prop){const d=new THREE.Mesh(holeGeo,holeMat);d.position.copy(p).addScaledVector(n,.003);d.lookAt(a_.copy(d.position).add(n));d.rotateZ(R()*6);d.scale.setScalar(.7+R()*.6);scene.add(d);holes.push(d);if(holes.length>60)scene.remove(holes.shift())}
     },
     clearHoles(){for(const h of holes)scene.remove(h);holes.length=0},
     update(dt){for(let i=L.length;i--;){const f=L[i];f.t+=dt;if(f.t>=f.life){kill(f);L.splice(i,1)}else f.step(f,dt,f.t/f.life)}}

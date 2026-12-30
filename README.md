@@ -4,6 +4,7 @@ AR first-person shooter for phones on the same wifi. Play it at https://obsidian
 
 - `index.html`: the game and networking
 - `gfx.js`: models, lighting and effects
+- `physics.js`: ragdolls, dropped rifles and loose props (cannon-es)
 - `assets/`: soldier, sky and brick files
 
 Credits: the soldier is the Mixamo "Vanguard" character, and the brick texture is from the three.js examples. The sky lighting is "Quarry 01" from Poly Haven.
