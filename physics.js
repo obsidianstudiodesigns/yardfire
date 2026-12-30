@@ -16,7 +16,7 @@ const APART=[['LK RK',.17],['LF RF',.15],['LK RF',.14],['RK LF',.14],['LW S',.2]
 const d_=V(),e_=V(),x_=V(),y_=V(),z_=V(),m_=new THREE.Matrix4(),q_=new THREE.Quaternion(),p_=new THREE.Quaternion();
 export class Ragdoll{
   constructor(sol,swing,o){
-    this.s=sol;this.swing=swing;this.t=0;this.acc=0;this.still=0;this.asleep=false;const B=sol.B;sol.root.updateMatrixWorld(true);
+    this.s=sol;this.swing=swing;this.gy=o.floor||0;this.t=0;this.acc=0;this.still=0;this.asleep=false;const B=sol.B;sol.root.updateMatrixWorld(true);
     this.p={};for(const k in PTS){const [b,r,w]=PTS[k],x=B[b].getWorldPosition(V());this.p[k]={x,o:x.clone(),r,im:1/w}}
     const P=this.p,pair=s=>s.split(' ').map(k=>P[k]);
     this.sticks=STICK.map(s=>{const [a,b]=pair(s);return{a,b,l:a.x.distanceTo(b.x)}});
@@ -58,7 +58,7 @@ export class Ragdoll{
       for(const k in P){const q=P[k],x=q.x;
         for(const b of boxes){const ox=b.w/2+q.r-Math.abs(x.x-b.x),oz=b.d/2+q.r-Math.abs(x.z-b.z),oy=b.h+q.r-x.y;if(ox<=0||oz<=0||oy<=0)continue;
           if(oy<Math.min(ox,oz)){x.y+=oy;this.rub(q,.12)}else{const o=Math.min(ox,oz,.012),s=ox<oz?'x':'z',g=x[s]<b[s]?-o:o;x[s]+=g;q.o[s]+=(x[s]-q.o[s])*.6;q.o.y+=(x.y-q.o.y)*.02}}
-        if(x.y<q.r){x.y=q.r;this.rub(q,.1)}}
+        if(x.y<q.r+this.gy){x.y=q.r+this.gy;this.rub(q,.1)}}
     }
     // settle: bleed off the last little movements, then stop simulating
     if(move<.0028){this.still+=STEP;for(const k in P)P[k].o.lerp(P[k].x,.06)}else this.still=Math.max(0,this.still-STEP*2);
@@ -76,7 +76,7 @@ export class Ragdoll{
     for(const [s,n] of[['L','Left'],['R','Right']]){const b=k=>B[n+k];
       this.aim(b('Arm'),b('ForeArm'),P[s+'E'],P[s+'S']);this.aim(b('ForeArm'),b('Hand'),P[s+'W'],P[s+'E']);
       this.aim(b('UpLeg'),b('Leg'),P[s+'K'],P[s+'H']);this.aim(b('Leg'),b('Foot'),P[s+'F'],P[s+'K']);this.aim(b('Foot'),b('ToeBase'),P[s+'T'],P[s+'F'])}
-    const inv=this.s.blobs;inv.visible=true;inv.position.copy(this.s.root.worldToLocal(P.S.x.clone().setY(.006)));
+    const inv=this.s.blobs;inv.visible=true;inv.position.copy(this.s.root.worldToLocal(P.S.x.clone().setY(this.gy+.006)));
   }
   update(dt,boxes){this.t+=dt;if(this.asleep)return;this.acc=Math.min(this.acc+dt,.05);let n=0;while(this.acc>=STEP){this.acc-=STEP;this.step(boxes);n++}if(n)this.pose()}
 }
@@ -110,11 +110,12 @@ export function makePhysics(GFX,scene){
   const drop=(list,p)=>{world.removeBody(p.body);scene.remove(p.mesh);GFX.trash(p.mesh);const i=list.indexOf(p);if(i>=0)list.splice(i,1)};
   const bury=c=>{scene.remove(c.s.root);GFX.trash(c.s.root);corpses.splice(corpses.indexOf(c),1)};
   const api={
+    setFloor(y){if(ground.position.y!==y)ground.position.y=y},
     build(L){
       layout=L;boxes=L.cover;for(const b of fixed)world.removeBody(b);fixed=L.cover.map(c=>{const b=new CANNON.Body({mass:0,shape:new CANNON.Box(new CANNON.Vec3(c.w/2,c.h/2,c.d/2)),position:new CANNON.Vec3(c.x,c.h/2,c.z)});world.addBody(b);return b});
       const free=(x,z)=>Math.abs(x)<L.h&&Math.abs(z)<L.h&&!L.cover.some(c=>Math.abs(x-c.x)<c.w/2+.12&&Math.abs(z-c.z)<c.d/2+.12)&&!L.barrels.some(b=>Math.hypot(x-b.x,z-b.z)<.6);
       api.clear();while(props.length)drop(props,props[0]);const h=L.h;
-      for(const [x,z] of[[-h,-h],[h,-h],[-h,h],[h,h]])put('cone',x,0,z,x);
+      if(L.real)return;for(const [x,z] of[[-h,-h],[h,-h],[-h,h],[h,h]])put('cone',x,0,z,x);
       let stacks=0;L.cover.forEach((c,i)=>{if(c.k!=='jersey'&&c.k!=='sack')return;const long=c.w>=c.d,len=long?c.w:c.d;if(c.k==='jersey')for(const [n,f] of[-.32,-.05,.24].entries())put('can',c.x+(long?f*len:0),c.h,c.z+(long?0:f*len),n);
         if(L.cover.length<5?i<1:c.k==='sack'&&stacks++%2===0&&stacks<8){const e=(len/2+.3)*(stacks%4===1?1:-1),x=c.x+(long?e:0),z=c.z+(long?0:e);if(free(x,z)&&free(x+.4,z)&&free(x-.4,z)){put('crate',x,0,z,.2);put('crate',x+.01,.342,z,.55);if(long&&len>1)put('crate',x+(e>0?.42:-.42),0,z+.08,-.3)}}});
       L.cover.filter(c=>c.k==='brick'&&c.h<2).slice(0,4).forEach(c=>{const z=c.z+c.d/2+.4;if(!free(c.x,z))return;put('tyre',c.x,0,z);put('tyre',c.x+.03,.178,z+.02,.5);put('tyre',c.x-.02,.356,z,1)});
@@ -124,7 +125,7 @@ export function makePhysics(GFX,scene){
     meshes:()=>props.map(p=>p.mesh),
     // turn a soldier into a ragdoll and let go of the rifle
     kill(sol,o){
-      sol.rag=new Ragdoll(sol,GFX.swing,o);if(o.blast)sol.rag.blast(o.blast,o.radius);
+      sol.rag=new Ragdoll(sol,GFX.swing,o);sol.rag.boxes=o.boxes;if(o.blast)sol.rag.blast(o.blast,o.radius);
       const g=sol.gun,copy=GFX.gunModel();g.updateMatrixWorld(true);g.visible=false;api.dropGun(copy,g.getWorldPosition(V()),g.getWorldQuaternion(new THREE.Quaternion()),o.vel.clone().addScaledVector(o.dir||V(),.9).add(V((R()-.5)*.8,.9,(R()-.5)*.8)));
     },
     dropGun(mesh,pos,quat,vel){
@@ -132,7 +133,7 @@ export function makePhysics(GFX,scene){
     },
     dropMag(mesh,pos,quat,vel){const off=V(0,-.085,-.088),p=body(mesh,new CANNON.Box(new CANNON.Vec3(.014,.068,.035)),.5,pos.clone().add(off.clone().applyQuaternion(quat)),{off,quat});p.body.collisionFilterMask=~2;p.body.velocity.set(vel.x,vel.y,vel.z);p.body.angularVelocity.set((R()-.5)*8,(R()-.5)*4,(R()-.5)*8);p.life=6;guns.push(p);if(guns.length>12)drop(guns,guns[0])},
     // the burnt drum is thrown into the air
-    wreck(x,z){const p=body(GFX.barrelModel(true),new CANNON.Cylinder(.28,.28,.88,12),14,{x,y:.5,z},{off:V(0,.44,0)});p.body.velocity.set((R()-.5)*3,5.5+R()*2,(R()-.5)*3);p.body.angularVelocity.set((R()-.5)*9,(R()-.5)*3,(R()-.5)*9);p.life=9;guns.push(p)},
+    wreck(x,z,y=0){const p=body(GFX.barrelModel(true),new CANNON.Cylinder(.28,.28,.88,12),14,{x,y:y+.5,z},{off:V(0,.44,0)});p.body.velocity.set((R()-.5)*3,5.5+R()*2,(R()-.5)*3);p.body.angularVelocity.set((R()-.5)*9,(R()-.5)*3,(R()-.5)*9);p.life=9;guns.push(p)},
     // shove everything away from an explosion
     blast(at,radius,extra){
       for(const p of[...props,...guns]){const b=p.body,d=V(b.position.x-at.x,b.position.y-at.y+.25,b.position.z-at.z),l=d.length(),R0=radius*1.35;if(l>R0)continue;const k=(1-l/R0)*b.mass**.8*11;d.normalize();d.y+=.45;b.wakeUp();b.applyImpulse(new CANNON.Vec3(d.x*k,d.y*k,d.z*k),new CANNON.Vec3((R()-.5)*.12,(R()-.5)*.12,(R()-.5)*.12));const v=b.velocity.length();if(v>13)b.velocity.scale(13/v,b.velocity)}
@@ -151,15 +152,15 @@ export function makePhysics(GFX,scene){
     // players shove props out of the way as they walk
     person(id,pos,on,dt){
       let b=people.get(id);if(!on){if(b){world.removeBody(b);people.delete(id)}return}
-      if(!b){b=new CANNON.Body({type:CANNON.Body.KINEMATIC,mass:0,collisionFilterGroup:2});for(const y of[.27,.75])b.addShape(new CANNON.Sphere(.27),new CANNON.Vec3(0,y,0));b.position.set(pos.x,0,pos.z);world.addBody(b);people.set(id,b)}
+      if(!b){b=new CANNON.Body({type:CANNON.Body.KINEMATIC,mass:0,collisionFilterGroup:2});for(const y of[.27,.75])b.addShape(new CANNON.Sphere(.27),new CANNON.Vec3(0,y,0));b.position.set(pos.x,ground.position.y,pos.z);world.addBody(b);people.set(id,b)}
       const vx=(pos.x-b.position.x)/dt,vz=(pos.z-b.position.z)/dt;if(Math.hypot(vx,vz)>7){b.position.set(pos.x,0,pos.z);b.velocity.setZero()}else{b.velocity.set(vx,0,vz);if(Math.hypot(vx,vz)>.1)for(const p of props)if(p.body.sleepState&&Math.hypot(p.body.position.x-pos.x,p.body.position.z-pos.z)<.9)p.body.wakeUp()}
     },
     update(dt,active){
       dt=Math.max(dt,.001);const n=Math.min(3,Math.ceil(dt/(1/60)));for(let i=0;i<n;i++)world.step(Math.min(dt/n,1/40));
       for(const p of props){if(p.body.sleepState!==2)sync(p);if(p.body.position.y<-1||Math.abs(p.body.position.x)>layout.h+6||Math.abs(p.body.position.z)>layout.h+6){const h=p.home;p.body.position.set(h.x,h.y,h.z);p.body.velocity.setZero();p.body.angularVelocity.setZero()}}
       for(const p of[...guns]){sync(p);if((p.life-=dt)<0)drop(guns,p)}
-      for(const g of active)g.update(dt,boxes);
-      for(const c of[...corpses]){c.t+=dt;c.s.rag.update(dt,boxes);if(c.t>6){const k=Math.max(0,1-(c.t-6)/1.2);for(const m of c.s.mats){m.transparent=true;m.opacity=k}c.s.blobs.material.opacity=.75*k;c.s.root.traverse(o=>{if(o.isMesh)o.castShadow=k>.5});if(!k)bury(c)}}
+      for(const g of active)g.update(dt,g.boxes||boxes);
+      for(const c of[...corpses]){c.t+=dt;c.s.rag.update(dt,c.s.rag.boxes||boxes);if(c.t>6){const k=Math.max(0,1-(c.t-6)/1.2);for(const m of c.s.mats){m.transparent=true;m.opacity=k}c.s.blobs.material.opacity=.75*k;c.s.root.traverse(o=>{if(o.isMesh)o.castShadow=k>.5});if(!k)bury(c)}}
     },
     get stats(){return{props:props.length,guns:guns.length,corpses:corpses.length,awake:props.filter(p=>p.body.sleepState!==2).length}},props,guns,corpses
   };

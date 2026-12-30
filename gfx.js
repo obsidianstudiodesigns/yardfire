@@ -263,7 +263,7 @@ export function makeArms(){ // the soldier's own arms, cut from the model for th
 }
 const fw=V(),rt=V(),tg=V(),pole=V(),lf=V(),rf=V(),lq=new THREE.Quaternion(),rq=new THREE.Quaternion();
 // pos: phone position. The body stands .25 m behind it, matching the hit test.
-export function poseSoldier(s,pos,yaw,pitch,dt,rl=-1){
+export function poseSoldier(s,pos,yaw,pitch,dt,rl=-1,fl=0){
   const rp=rl>=0&&rl<RELOAD.empty?reloadPose(rl,true):null;setReload(s.gun,rp);
   fw.set(-Math.sin(yaw),0,-Math.cos(yaw));rt.set(Math.cos(yaw),0,-Math.sin(yaw));
   if(!s.last)s.last=pos.clone();
@@ -276,8 +276,8 @@ export function poseSoldier(s,pos,yaw,pitch,dt,rl=-1){
   for(const [b,q,p] of s.keep){b.quaternion.copy(q);b.position.copy(p)}
   s.mix.update(dt);for(const [b,q,p] of s.keep){q.copy(b.quaternion);p.copy(b.position)}
 s.hurt=Math.max(0,s.hurt-dt*4.5);
-  s.root.position.set(pos.x-fw.x*.25,0,pos.z-fw.z*.25);s.root.rotation.set(0,yaw,0);s.m.rotation.x=0;s.m.position.set(0,0,0);
-  const B=s.B,crouch=Math.min(.62,Math.max(0,1.36-pos.y));
+  s.root.position.set(pos.x-fw.x*.25,fl,pos.z-fw.z*.25);s.root.rotation.set(0,yaw,0);s.m.rotation.x=0;s.m.position.set(0,0,0);
+  const B=s.B,crouch=Math.min(.62,Math.max(0,1.36-pos.y+fl));
   s.root.updateMatrixWorld(true);
   if(crouch>.02){
     B.LeftFoot.getWorldPosition(lf).addScaledVector(fw,crouch*.4);B.RightFoot.getWorldPosition(rf).addScaledVector(fw,-crouch*.45);B.LeftFoot.getWorldQuaternion(lq);B.RightFoot.getWorldQuaternion(rq);
@@ -326,9 +326,30 @@ export function setupLight(renderer,scene){
   api.size(5);return api;
 }
 
+/* ---------- hiding behind real things ---------- */
+// Draws the phone's distance picture into the depth buffer first, so anything virtual that is further away stays hidden.
+export function makeOccluder(scene){
+  let tex=null;const u={map:{value:null},scale:{value:1},m:{value:new THREE.Matrix4()},P:{value:new THREE.Matrix4()},two:{value:1}};
+  const q=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:u,colorWrite:false,depthWrite:true,depthTest:true,depthFunc:THREE.LessEqualDepth,
+    vertexShader:'varying vec2 v;void main(){v=vec2(uv.x,1.-uv.y);gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader:`uniform highp sampler2D map;uniform highp float scale;uniform mat4 m;uniform highp mat4 P;uniform float two;varying vec2 v;
+      void main(){vec4 c=texture2D(map,(m*vec4(v,0.,1.)).xy);highp float d=(two>.5?c.r*255.+c.g*65280.:c.r)*scale;if(d<=0.)discard;
+      d=max(d*1.04+.1,.95);gl_FragDepth=clamp(.5*(-P[2][2]*d+P[3][2])/d+.5,0.,1.);}`}));
+  q.frustumCulled=false;q.renderOrder=-1000;q.visible=false;scene.add(q);
+  return {hide(){q.visible=false},show(info,format,proj){
+    const fl=format==='float32';if(!tex||tex.image.width!==info.width||tex.image.height!==info.height){tex?.dispose();tex=new THREE.DataTexture(null,info.width,info.height,fl?THREE.RedFormat:THREE.RGFormat,fl?THREE.FloatType:THREE.UnsignedByteType);tex.unpackAlignment=1;tex.minFilter=tex.magFilter=THREE.NearestFilter;u.map.value=tex}
+    tex.image.data=fl?new Float32Array(info.data):new Uint8Array(info.data);tex.needsUpdate=true;u.two.value=fl?0:1;u.scale.value=info.rawValueToMeters;u.m.value.fromArray(info.normDepthBufferFromNormView.matrix);u.P.value.fromArray(proj);q.visible=true;
+  }};
+}
+// blocky model of the scanned place, for phones that cannot see it through the camera
+export function placeModel(list){
+  const n=list.length,m=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),M.concrete,Math.max(1,n)),q=new THREE.Matrix4(),c=new THREE.Color();
+  list.forEach((b,i)=>{const h=Math.max(.1,b.h+.2);q.makeScale(b.w,h,b.d).setPosition(b.x,h/2-.2,b.z);m.setMatrixAt(i,q);m.setColorAt(i,c.setHSL(.09,.12,b.h>1.3?.72:.5))});m.count=n;m.computeBoundingSphere();return cast(m);
+}
+
 /* ---------- effects ---------- */
 export function makeFx(scene){
-  const L=[],holes=[],ray=new THREE.Raycaster(),holeGeo=share(new THREE.PlaneGeometry(.075,.075)),holeMat=share(new THREE.MeshBasicMaterial({map:T.hole,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4})),shellGeo=share(new THREE.CylinderGeometry(.0045,.005,.026,8));
+  let gy=0;const L=[],holes=[],ray=new THREE.Raycaster(),holeGeo=share(new THREE.PlaneGeometry(.075,.075)),holeMat=share(new THREE.MeshBasicMaterial({map:T.hole,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4})),shellGeo=share(new THREE.CylinderGeometry(.0045,.005,.026,8));
   const debrisGeo=share(new THREE.BoxGeometry(.06,.05,.05)),ringGeo=share(new THREE.RingGeometry(.86,1,48)),scorchGeo=share(new THREE.PlaneGeometry(3,3)),scorchMat=share(new THREE.MeshBasicMaterial({map:T.scorch,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));
   const add=(o,life,step)=>{scene.add(o);L.push({o,t:0,life,step});return o};
   const kill=f=>{scene.remove(f.o);trash(f.o)};
@@ -344,18 +365,19 @@ export function makeFx(scene){
     },
     muzzle(p,dir){for(let i=0;i<2;i++)puff(p.clone(),dir.clone().multiplyScalar(.7+R()*.7).add(V(0,.25,0)),.05,.32,.55+R()*.3,0xc9c6c0,.3)},
     shell(p,right){const v=right.clone().multiplyScalar(1.2+R()*.6).add(V((R()-.5)*.4,1.4+R()*.5,(R()-.5)*.4)),m=new THREE.Mesh(shellGeo,M.brass);m.position.copy(p);m.rotation.set(R()*3,R()*3,R()*3);
-      add(m,1.6,(f,dt)=>{v.y-=9.8*dt;m.position.addScaledVector(v,dt);if(m.position.y<.01){m.position.y=.01;v.set(v.x*.4,Math.abs(v.y)*.35,v.z*.4)}else{m.rotation.x+=14*dt;m.rotation.z+=9*dt}})},
-    impact(from,to,solids,body){
+      add(m,1.6,(f,dt)=>{v.y-=9.8*dt;m.position.addScaledVector(v,dt);if(m.position.y<gy+.01){m.position.y=gy+.01;v.set(v.x*.4,Math.abs(v.y)*.35,v.z*.4)}else{m.rotation.x+=14*dt;m.rotation.z+=9*dt}})},
+    set floor(y){gy=y},
+    impact(from,to,solids,body,surf){
       const dir=to.clone().sub(from).normalize();
       if(body){for(let i=0;i<3;i++)puff(to.clone(),V(R()-.5,R()*.5,R()-.5),.05,.22,.35,0x8d8576,.5);return}
-      ray.set(from,dir);ray.far=from.distanceTo(to)+.7;const h=ray.intersectObjects(solids,true).find(h=>h.object.material&&!h.object.material.isMeshBasicMaterial);
-      let p=to,n=V(0,1,0);if(h){p=h.point;n=h.face.normal.clone();if(h.object.isInstancedMesh){n=dir.clone().negate()}else n.transformDirection(h.object.matrixWorld)}else if(to.y>.06)return;
+      ray.set(from,dir);ray.far=from.distanceTo(to)+.7;const h=surf?{point:surf.p,face:{normal:surf.n},object:{matrixWorld:new THREE.Matrix4(),userData:{}}}:ray.intersectObjects(solids,true).find(h=>h.object.material&&!h.object.material.isMeshBasicMaterial);
+      let p=to,n=V(0,1,0);if(h){p=h.point;n=h.face.normal.clone();if(h.object.isInstancedMesh){n=dir.clone().negate()}else n.transformDirection(h.object.matrixWorld)}else if(to.y>gy+.06)return;
       for(let i=0;i<4;i++)puff(p.clone(),n.clone().multiplyScalar(.5+R()*1.1).add(V(R()-.5,R()*.5,R()-.5).multiplyScalar(.7)),.04,.3+R()*.2,.5+R()*.5,h?0xb5aea2:0x9a8f7c,.5);
       for(let i=0;i<5;i++)spark(p,n);
       if(h&&!h.object.userData.prop){const d=new THREE.Mesh(holeGeo,holeMat);d.position.copy(p).addScaledVector(n,.003);d.lookAt(a_.copy(d.position).add(n));d.rotateZ(R()*6);d.scale.setScalar(.7+R()*.6);scene.add(d);holes.push(d);if(holes.length>60)scene.remove(holes.shift())}
     },
     boom(p,size=1){
-      const q=p.clone();q.y=Math.max(q.y,.12);
+      const q=p.clone();q.y=Math.max(q.y,gy+.12);
       const sp=(map,color,pos,vel,s0,s1,life,op,add_,drag=2.2)=>{const s=new THREE.Sprite(new THREE.SpriteMaterial({map,color,transparent:true,opacity:op,depthWrite:false,rotation:R()*6,blending:add_?THREE.AdditiveBlending:THREE.NormalBlending,toneMapped:!add_})),spin=(R()-.5)*1.4;s.position.copy(pos);
         add(s,life,(f,dt,k)=>{s.position.addScaledVector(vel,dt);vel.multiplyScalar(1-Math.min(.9,dt*drag));s.material.rotation+=spin*dt;s.scale.setScalar(s0+(s1-s0)*(1-(1-k)**3));s.material.opacity=op*Math.min(1,(1-k)*(add_?1.6:1.25))})};
       const out=(u,v)=>V(R()-.5,R()*v,R()-.5).normalize().multiplyScalar(u*(.5+R()*.8));
@@ -363,11 +385,11 @@ export function makeFx(scene){
       for(let i=0;i<9;i++)sp(T.smoke,[0xffd27a,0xff9a3a,0xff6a1c][i%3],q.clone().add(out(.25,.6)),out(3.4*size,.9).add(V(0,1.1,0)),.5,2*size,.3+R()*.28,1,true,3.4);
       for(let i=0;i<5;i++)sp(T.glow,0xff8a30,q.clone().add(out(.2,.6)),out(2.6*size,.9),.3,1.3*size,.24+R()*.16,.9,true);
       for(let i=0;i<10;i++)sp(T.smoke,[0x2a2622,0x3d3833,0x5a534a][i%3],q.clone().add(out(.3,.7)),out(1.9*size,.8).add(V(0,1.5+R(),0)),.5,2.5*size,1.5+R()*1.5,.75,false,1.6);
-      for(let i=0;i<12;i++){const a=i*.524;sp(T.smoke,0xa89a80,V(q.x,.12,q.z),V(Math.cos(a)*5*size,.25,Math.sin(a)*5*size),.3,1.3*size,.7+R()*.4,.55,false,3.6)}
+      for(let i=0;i<12;i++){const a=i*.524;sp(T.smoke,0xa89a80,V(q.x,gy+.12,q.z),V(Math.cos(a)*5*size,.25,Math.sin(a)*5*size),.3,1.3*size,.7+R()*.4,.55,false,3.6)}
       for(let i=0;i<22;i++)spark(q,out(1.7,1.3).add(V(0,.8,0)));
-      for(let i=0;i<14;i++){const m=new THREE.Mesh(debrisGeo,i%3?M.burnt:M.concrete),v=out(6*size,1.5).add(V(0,2.6+R()*2,0));m.scale.set(.4+R(),.3+R()*.7,.4+R());m.position.copy(q);m.castShadow=true;add(m,1.3+R()*.7,(f,dt)=>{v.y-=9.8*dt;m.position.addScaledVector(v,dt);if(m.position.y<.02){m.position.y=.02;v.set(v.x*.45,Math.abs(v.y)*.3,v.z*.45)}else{m.rotation.x+=9*dt;m.rotation.y+=7*dt}})}
-      const ring=new THREE.Mesh(ringGeo,new THREE.MeshBasicMaterial({color:0xffe3b0,transparent:true,opacity:.5,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending}));ring.rotation.x=-Math.PI/2;ring.position.set(q.x,.04,q.z);add(ring,.3,(f,dt,k)=>{ring.scale.setScalar(.4+k*4.4*size);ring.material.opacity=.5*(1-k)});
-      if(p.y<.7){const d=new THREE.Mesh(scorchGeo,scorchMat);d.rotation.set(-Math.PI/2,0,R()*6);d.position.set(p.x,.0045+R()*.001,p.z);d.scale.setScalar(size);scene.add(d);holes.push(d)}
+      for(let i=0;i<14;i++){const m=new THREE.Mesh(debrisGeo,i%3?M.burnt:M.concrete),v=out(6*size,1.5).add(V(0,2.6+R()*2,0));m.scale.set(.4+R(),.3+R()*.7,.4+R());m.position.copy(q);m.castShadow=true;add(m,1.3+R()*.7,(f,dt)=>{v.y-=9.8*dt;m.position.addScaledVector(v,dt);if(m.position.y<gy+.02){m.position.y=gy+.02;v.set(v.x*.45,Math.abs(v.y)*.3,v.z*.45)}else{m.rotation.x+=9*dt;m.rotation.y+=7*dt}})}
+      const ring=new THREE.Mesh(ringGeo,new THREE.MeshBasicMaterial({color:0xffe3b0,transparent:true,opacity:.5,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending}));ring.rotation.x=-Math.PI/2;ring.position.set(q.x,gy+.04,q.z);add(ring,.3,(f,dt,k)=>{ring.scale.setScalar(.4+k*4.4*size);ring.material.opacity=.5*(1-k)});
+      if(p.y<gy+.7){const d=new THREE.Mesh(scorchGeo,scorchMat);d.rotation.set(-Math.PI/2,0,R()*6);d.position.set(p.x,gy+.0045+R()*.001,p.z);d.scale.setScalar(size);scene.add(d);holes.push(d)}
     },
     flame(p){for(let i=0;i<2;i++)puff(p.clone().add(V((R()-.5)*.3,0,(R()-.5)*.3)),V(0,1.2+R(),0),.12,.35,.8,0x2c2824,.5);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:T.smoke,color:0xff8f34,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,rotation:R()*6}));s.position.copy(p).add(V((R()-.5)*.24,0,(R()-.5)*.24));add(s,.34,(f,dt,k)=>{s.position.y+=dt*1.1;s.scale.setScalar(.34*(1-k*.6));s.material.opacity=1-k})},
     clearHoles(){for(const h of holes)scene.remove(h);holes.length=0},

@@ -15,6 +15,7 @@ const big={ // half of each map; the other half is the same turned around
     ['sack',1.2,-5.6,2.6,.5,1.15],['sack',-7.6,-.6,.5,2.4,1.15],['jersey',-4.6,-5.2,2.2,.4,1.15],['jersey',-1.8,-7.9,.4,2,1.15],['jersey',3.4,.9,.4,2,1.15]],
     barrels:[[4.6,-5.7],[-4.3,-1.2],[-7.2,-6.8]],spawns:[[8.6,-8.4],[-8.6,-8.4],[0.4,-8.7],[8.8,.8]],picks:[[3.6,-8,'hp'],[-6.2,-2.8,'hp']]}
 };
+export const realLayout=map=>({size:80,h:40,real:true,map,cover:[],barrels:[],spawns:[[0,0]],picks:[]});
 export function layout(size){
   const h=size/2,c=[];
   if(big[size]){
@@ -34,6 +35,7 @@ export function clearPath(ax,az,bx,bz,L){const d=Math.hypot(bx-ax,bz-az),n=Math.
 // alive: list of barrel strengths, 0 once it has blown up
 export function collide(p,L,alive=[]){
   const r=.3,m=L.h-.3;
+  if(L.map){const w=(x,z)=>{const c=L.map.col(x,z);return c<0||L.map.wall(c)},o=p.ok;if(o&&w(p.x,p.z)&&!w(o.x,o.z)){if(!w(p.x,o.z))p.z=o.z;else if(!w(o.x,p.z))p.x=o.x;else{p.x=o.x;p.z=o.z}}p.ok={x:p.x,z:p.z}}
   for(const c of L.cover){
     const dx=p.x-c.x,dz=p.z-c.z,ox=c.w/2+r-Math.abs(dx),oz=c.d/2+r-Math.abs(dz);
     if(ox>0&&oz>0){if(ox<oz)p.x+=(dx<0?-ox:ox);else p.z+=(dz<0?-oz:oz)}
@@ -43,12 +45,17 @@ export function collide(p,L,alive=[]){
 }
 // one sixtieth of a second of grenade flight, with bounces
 export function nadeStep(n,L){
-  const {p,v}=n,dt=1/60,r=NADE.r;v.y-=9.8*dt;p.x+=v.x*dt;p.y+=v.y*dt;p.z+=v.z*dt;let hit=0;
+  const {p,v}=n,dt=1/60,r=NADE.r,q={x:p.x,y:p.y,z:p.z};v.y-=9.8*dt;p.x+=v.x*dt;p.y+=v.y*dt;p.z+=v.z*dt;let hit=0;
   const land=y=>{p.y=y;if(v.y<-1.2){hit=-v.y;v.y*=-.36;v.x*=.68;v.z*=.68}else{v.y=0;v.x*=.94;v.z*=.94}};
   for(const c of L.cover){
     const dx=p.x-c.x,dz=p.z-c.z,ox=c.w/2+r-Math.abs(dx),oz=c.d/2+r-Math.abs(dz),oy=c.h+r-p.y;if(ox<=0||oz<=0||oy<=0)continue;
     if(oy<=Math.min(ox,oz)||oy<.12&&v.y<0)land(c.h+r);
     else if(ox<oz){p.x+=dx<0?-ox:ox;hit=Math.abs(v.x);v.x*=-.42}else{p.z+=dz<0?-oz:oz;hit=Math.abs(v.z);v.z*=-.42}
+  }
+  if(L.map){ // bounce off the scanned house
+    const s=(x,y,z)=>L.map.solid(x,y,z);
+    if(s(p.x,p.y,p.z)&&!s(q.x,q.y,q.z)){if(!s(q.x,p.y,p.z)){hit=Math.abs(v.x);p.x=q.x;v.x*=-.42}else if(!s(p.x,p.y,q.z)){hit=Math.abs(v.z);p.z=q.z;v.z*=-.42}else if(p.y>L.map.height(p.x,p.z)+.2){const down=v.y<0;p.y=q.y;if(down)land(q.y);else v.y*=-.3}}
+    const f=L.map.height(p.x,p.z)+r;if(p.y<f)land(f);return hit;
   }
   if(p.y<r)land(r);return hit;
 }
